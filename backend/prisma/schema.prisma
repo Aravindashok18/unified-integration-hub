@@ -1,0 +1,89 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum CrmProvider {
+  SALESFORCE
+  ZOHO
+  HUBSPOT
+}
+
+enum SyncStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  DEAD_LETTER
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+}
+
+/// OAuth2 connection + tokens for one CRM instance
+model Connection {
+  id            String      @id @default(uuid())
+  provider      CrmProvider @unique
+  accessToken   String
+  refreshToken  String
+  expiresAt     DateTime
+  instanceUrl   String?
+  isActive      Boolean     @default(true)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+}
+
+/// Editable mapping from a provider's field name to the canonical UnifiedLead field
+model FieldMapping {
+  id             String      @id @default(uuid())
+  provider       CrmProvider
+  sourceField    String
+  canonicalField String
+  transform      String?     // optional named transform, e.g. "trimLower", "e164Phone"
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  @@unique([provider, sourceField])
+}
+
+/// Canonical lead record, the single source of truth the hub syncs across CRMs
+model Lead {
+  id             String   @id @default(uuid())
+  email          String   @unique
+  firstName      String?
+  lastName       String?
+  phone          String?
+  company        String?
+  status         String   @default("NEW")
+
+  salesforceId   String?  @unique
+  zohoId         String?  @unique
+  hubspotId      String?  @unique
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  syncJobs       SyncJob[]
+}
+
+/// One record per attempted propagation of a lead to a given provider
+model SyncJob {
+  id           String      @id @default(uuid())
+  leadId       String
+  lead         Lead        @relation(fields: [leadId], references: [id])
+  provider     CrmProvider
+  direction    String      // "INBOUND" | "OUTBOUND"
+  status       SyncStatus  @default(PENDING)
+  attempts     Int         @default(0)
+  lastError    String?
+  idempotencyKey String    @unique
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+}
